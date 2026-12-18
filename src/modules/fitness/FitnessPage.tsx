@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useLocation } from 'react-router-dom';
 import { db } from '../../db/database';
-import type { Exercise } from '../../db/schema';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { GlassCard, Button, Tabs, EmptyState, BottomSheet, ProgressBar, Modal } from '../../components/ui';
 import { useAnalytics } from '../../analytics/AnalyticsContext';
@@ -211,6 +210,97 @@ const ALL_MUSCLE_GROUPS = [
   { label: 'Calves',    value: 'Calves',    emoji: '🦶' },
 ];
 
+// Hardcoded exercise library — always available offline, no DB dependency
+const EXERCISES_BY_MUSCLE: Record<string, { name: string; equipment: string }[]> = {
+  Chest: [
+    { name: 'Bench Press', equipment: 'Barbell' },
+    { name: 'Incline Bench Press', equipment: 'Barbell' },
+    { name: 'Decline Bench Press', equipment: 'Barbell' },
+    { name: 'Dumbbell Bench Press', equipment: 'Dumbbell' },
+    { name: 'Incline Dumbbell Press', equipment: 'Dumbbell' },
+    { name: 'Dumbbell Flyes', equipment: 'Dumbbell' },
+    { name: 'Cable Crossover', equipment: 'Cable' },
+    { name: 'Chest Dip', equipment: 'Bodyweight' },
+    { name: 'Push-Up', equipment: 'Bodyweight' },
+    { name: 'Pec Deck', equipment: 'Machine' },
+  ],
+  Back: [
+    { name: 'Deadlift', equipment: 'Barbell' },
+    { name: 'Barbell Row', equipment: 'Barbell' },
+    { name: 'Pull-Up', equipment: 'Bodyweight' },
+    { name: 'Chin-Up', equipment: 'Bodyweight' },
+    { name: 'Lat Pulldown', equipment: 'Cable' },
+    { name: 'Seated Cable Row', equipment: 'Cable' },
+    { name: 'Single-Arm Dumbbell Row', equipment: 'Dumbbell' },
+    { name: 'T-Bar Row', equipment: 'Barbell' },
+    { name: 'Face Pull', equipment: 'Cable' },
+    { name: 'Hyperextension', equipment: 'Machine' },
+  ],
+  Shoulders: [
+    { name: 'Overhead Press', equipment: 'Barbell' },
+    { name: 'Dumbbell Shoulder Press', equipment: 'Dumbbell' },
+    { name: 'Arnold Press', equipment: 'Dumbbell' },
+    { name: 'Lateral Raises', equipment: 'Dumbbell' },
+    { name: 'Front Raises', equipment: 'Dumbbell' },
+    { name: 'Rear Delt Flyes', equipment: 'Dumbbell' },
+    { name: 'Upright Row', equipment: 'Barbell' },
+    { name: 'Cable Lateral Raise', equipment: 'Cable' },
+  ],
+  Biceps: [
+    { name: 'Barbell Curl', equipment: 'Barbell' },
+    { name: 'Dumbbell Curl', equipment: 'Dumbbell' },
+    { name: 'Hammer Curl', equipment: 'Dumbbell' },
+    { name: 'Preacher Curl', equipment: 'Barbell' },
+    { name: 'Cable Curl', equipment: 'Cable' },
+    { name: 'Incline Dumbbell Curl', equipment: 'Dumbbell' },
+    { name: 'Concentration Curl', equipment: 'Dumbbell' },
+  ],
+  Triceps: [
+    { name: 'Tricep Pushdown', equipment: 'Cable' },
+    { name: 'Skull Crushers', equipment: 'Barbell' },
+    { name: 'Close-Grip Bench Press', equipment: 'Barbell' },
+    { name: 'Overhead Tricep Extension', equipment: 'Dumbbell' },
+    { name: 'Tricep Dips', equipment: 'Bodyweight' },
+    { name: 'Kickbacks', equipment: 'Dumbbell' },
+    { name: 'Rope Pushdown', equipment: 'Cable' },
+  ],
+  Legs: [
+    { name: 'Squat', equipment: 'Barbell' },
+    { name: 'Leg Press', equipment: 'Machine' },
+    { name: 'Romanian Deadlift', equipment: 'Barbell' },
+    { name: 'Leg Curl', equipment: 'Machine' },
+    { name: 'Leg Extension', equipment: 'Machine' },
+    { name: 'Lunges', equipment: 'Dumbbell' },
+    { name: 'Bulgarian Split Squat', equipment: 'Dumbbell' },
+    { name: 'Hack Squat', equipment: 'Machine' },
+    { name: 'Hip Thrust', equipment: 'Barbell' },
+    { name: 'Sumo Squat', equipment: 'Barbell' },
+  ],
+  Glutes: [
+    { name: 'Hip Thrust', equipment: 'Barbell' },
+    { name: 'Glute Bridge', equipment: 'Bodyweight' },
+    { name: 'Cable Kickback', equipment: 'Cable' },
+    { name: 'Romanian Deadlift', equipment: 'Barbell' },
+    { name: 'Step-Ups', equipment: 'Dumbbell' },
+  ],
+  Core: [
+    { name: 'Plank', equipment: 'Bodyweight' },
+    { name: 'Crunches', equipment: 'Bodyweight' },
+    { name: 'Russian Twists', equipment: 'Bodyweight' },
+    { name: 'Leg Raises', equipment: 'Bodyweight' },
+    { name: 'Ab Wheel Rollout', equipment: 'Other' },
+    { name: 'Cable Crunches', equipment: 'Cable' },
+    { name: 'Hanging Knee Raises', equipment: 'Bodyweight' },
+    { name: 'Mountain Climbers', equipment: 'Bodyweight' },
+  ],
+  Calves: [
+    { name: 'Standing Calf Raise', equipment: 'Machine' },
+    { name: 'Seated Calf Raise', equipment: 'Machine' },
+    { name: 'Donkey Calf Raise', equipment: 'Machine' },
+    { name: 'Single-Leg Calf Raise', equipment: 'Bodyweight' },
+  ],
+};
+
 interface LogSet { setNumber: number; weight: number; reps: number }
 interface LogExercise { exerciseId: number; exerciseName: string; muscle: string; sets: LogSet[] }
 
@@ -224,18 +314,11 @@ function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void
   const [logExercises, setLogExercises] = useState<LogExercise[]>([]);
   const [isSaving, setIsSaving] = useState(false);
   const [openMuscle, setOpenMuscle] = useState<string | null>(null);
-
-  const muscleExercises = useLiveQuery(
-    () => selectedMuscles.length > 0
-      ? db.exercises.where('primaryMuscle').anyOf(selectedMuscles).toArray()
-      : Promise.resolve([] as Exercise[]),
-    [selectedMuscles.join(',')],
-    [],
-  );
+  const [customName, setCustomName] = useState('');
 
   const reset = () => {
     setStep('setup'); setDate(todayStr()); setWorkoutName('');
-    setSelectedMuscles([]); setLogExercises([]); setOpenMuscle(null);
+    setSelectedMuscles([]); setLogExercises([]); setOpenMuscle(null); setCustomName('');
   };
 
   const handleClose = () => { reset(); onClose(); };
@@ -243,9 +326,10 @@ function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void
   const toggleMuscle = (m: string) =>
     setSelectedMuscles(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m]);
 
-  const addExercise = (exerciseId: number, exerciseName: string, muscle: string) => {
-    if (logExercises.some(e => e.exerciseId === exerciseId)) { toast.error('Already added'); return; }
-    setLogExercises(prev => [...prev, { exerciseId, exerciseName, muscle, sets: [{ setNumber: 1, weight: 0, reps: 8 }] }]);
+  const addExercise = (exerciseName: string, muscle: string) => {
+    if (logExercises.some(e => e.exerciseName === exerciseName)) { toast.error('Already added'); return; }
+    const id = Date.now(); // local-only id for keying
+    setLogExercises(prev => [...prev, { exerciseId: id, exerciseName, muscle, sets: [{ setNumber: 1, weight: 0, reps: 8 }] }]);
     setOpenMuscle(null);
   };
 
@@ -291,11 +375,12 @@ function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void
         logExercises.flatMap(ex =>
           ex.sets.map(s => ({
             workoutId: workoutId as number,
-            exerciseId: ex.exerciseId,
+            exerciseId: ex.exerciseId, // local timestamp id — links sets to this session
             setNumber: s.setNumber,
             weight: s.weight,
             reps: s.reps,
             isCompleted: true,
+            notes: ex.exerciseName, // store name in notes for display in history
             createdAt: now,
           }))
         )
@@ -421,8 +506,7 @@ function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void
 
             {/* Exercise picker per muscle */}
             {selectedMuscles.map(muscle => {
-              const exs = (muscleExercises ?? []).filter(e => e.primaryMuscle === muscle);
-              if (exs.length === 0) return null;
+              const exs = EXERCISES_BY_MUSCLE[muscle] ?? [];
               const isOpen = openMuscle === muscle;
               return (
                 <div key={muscle}>
@@ -434,16 +518,16 @@ function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void
                   {isOpen && (
                     <div className="mt-1 flex flex-col gap-1 max-h-52 overflow-y-auto">
                       {exs.map(ex => {
-                        const added = logExercises.some(e => e.exerciseId === ex.id!);
+                        const added = logExercises.some(e => e.exerciseName === ex.name);
                         return (
-                          <button key={ex.id} onClick={() => !added && addExercise(ex.id!, ex.name, muscle)}
+                          <button key={ex.name} onClick={() => !added && addExercise(ex.name, muscle)}
                             disabled={added}
                             className={`flex items-center justify-between px-3 py-2.5 rounded-card text-left text-xs transition-all ${
                               added ? 'glass-1 text-content-muted cursor-default opacity-60' : 'glass-1 hover:glass-2 text-content-primary active:scale-[0.98]'
                             }`}>
                             <div>
                               <span className="font-medium">{ex.name}</span>
-                              <span className="ml-1.5 text-content-muted capitalize">{ex.equipment}</span>
+                              <span className="ml-1.5 text-content-muted">{ex.equipment}</span>
                             </div>
                             {added
                               ? <span className="text-accent text-[10px]">Added ✓</span>
@@ -451,6 +535,21 @@ function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void
                           </button>
                         );
                       })}
+                      {/* Custom exercise */}
+                      <div className="flex gap-2 pt-1 px-1">
+                        <input
+                          type="text" value={customName}
+                          onChange={e => setCustomName(e.target.value)}
+                          onKeyDown={e => { if (e.key === 'Enter' && customName.trim()) { addExercise(customName.trim(), muscle); setCustomName(''); } }}
+                          placeholder="Custom exercise…"
+                          className="glass-input rounded-input text-xs flex-1 h-9 px-3"
+                        />
+                        <button
+                          onClick={() => { if (customName.trim()) { addExercise(customName.trim(), muscle); setCustomName(''); } }}
+                          className="px-3 h-9 text-xs accent-gradient text-white rounded-input shrink-0">
+                          Add
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -652,10 +751,11 @@ function WorkoutDetailSheet({ workout, open, onClose }: { workout: any; open: bo
     return {
       exercises: exerciseIds.map((id, i) => ({
         exercise: exercises[i],
+        exerciseName: exercises[i]?.name ?? sets.find(s => s.exerciseId === id)?.notes ?? 'Exercise',
         sets: sets
           .filter(s => s.exerciseId === id)
           .sort((a, b) => a.setNumber - b.setNumber),
-      })).filter(g => !!g.exercise),
+      })),
       totalSets: sets.length,
     };
   }, [workout?.id], null);
@@ -692,14 +792,14 @@ function WorkoutDetailSheet({ workout, open, onClose }: { workout: any; open: bo
         ) : data.exercises.length === 0 ? (
           <p className="text-sm text-content-muted text-center py-6">No exercises recorded</p>
         ) : (
-          data.exercises.map(({ exercise, sets }) => {
+          data.exercises.map(({ exercise, exerciseName, sets }) => {
             const exVol = sets.reduce((s, set) => s + (set.weight ?? 0) * (set.reps ?? 0), 0);
             return (
-              <GlassCard key={exercise!.id} padding="sm">
+              <GlassCard key={`${exercise?.id ?? exerciseName}`} padding="sm">
                 <div className="flex items-start justify-between mb-2.5">
                   <div>
-                    <p className="text-sm font-semibold text-content-primary">{exercise!.name}</p>
-                    <p className="text-[10px] text-content-muted capitalize">{exercise!.primaryMuscle} · {exercise!.equipment}</p>
+                    <p className="text-sm font-semibold text-content-primary">{exerciseName}</p>
+                    {exercise && <p className="text-[10px] text-content-muted capitalize">{exercise.primaryMuscle} · {exercise.equipment}</p>}
                   </div>
                   <div className="text-right shrink-0">
                     <p className="text-xs font-semibold text-accent">{sets.length} sets</p>

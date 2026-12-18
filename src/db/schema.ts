@@ -76,6 +76,7 @@ export interface Workout {
   status: WorkoutStatus;
   notes?: string;
   type?: string;
+  muscles?: string[];   // muscle groups targeted e.g. ['Chest', 'Triceps']
 }
 
 export interface WorkoutSet {

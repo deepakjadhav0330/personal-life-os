@@ -13,6 +13,7 @@ import { useSetting } from '../../hooks/useSetting';
 import { Input, Select } from '../../components/ui';
 import {
   Scale, Dumbbell, Utensils, BarChart3, Plus, TrendingDown, TrendingUp, Minus, X,
+  Edit2, ChevronDown, ChevronUp,
 } from 'lucide-react';
 import {
   LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer
@@ -194,9 +195,296 @@ function BodyTab() {
   );
 }
 
+// ─── Workout logging constants ────────────────────────────────
+const WORKOUT_TEMPLATES = ['Push Day', 'Pull Day', 'Leg Day', 'Upper Body', 'Full Body', 'Cardio', 'Core'];
+
+const ALL_MUSCLE_GROUPS = [
+  { label: 'Chest',     value: 'Chest',     emoji: '🫁' },
+  { label: 'Back',      value: 'Back',      emoji: '🏋️' },
+  { label: 'Shoulders', value: 'Shoulders', emoji: '💪' },
+  { label: 'Biceps',    value: 'Biceps',    emoji: '🦾' },
+  { label: 'Triceps',   value: 'Triceps',   emoji: '💪' },
+  { label: 'Legs',      value: 'Legs',      emoji: '🦵' },
+  { label: 'Glutes',    value: 'Glutes',    emoji: '🍑' },
+  { label: 'Core',      value: 'Core',      emoji: '⚡' },
+  { label: 'Calves',    value: 'Calves',    emoji: '🦶' },
+];
+
+interface LogSet { setNumber: number; weight: number; reps: number }
+interface LogExercise { exerciseId: number; exerciseName: string; muscle: string; sets: LogSet[] }
+
+// ─── Log Past Workout Sheet ───────────────────────────────────
+function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { track } = useAnalytics();
+  const [step, setStep] = useState<'setup' | 'exercises'>('setup');
+  const [date, setDate] = useState(todayStr());
+  const [workoutName, setWorkoutName] = useState('');
+  const [selectedMuscles, setSelectedMuscles] = useState<string[]>([]);
+  const [logExercises, setLogExercises] = useState<LogExercise[]>([]);
+  const [isSaving, setIsSaving] = useState(false);
+  const [openMuscle, setOpenMuscle] = useState<string | null>(null);
+
+  const muscleExercises = useLiveQuery(
+    () => selectedMuscles.length > 0
+      ? db.exercises.where('primaryMuscle').anyOf(selectedMuscles).toArray()
+      : Promise.resolve([]),
+    [selectedMuscles.join(',')],
+    [],
+  );
+
+  const reset = () => {
+    setStep('setup'); setDate(todayStr()); setWorkoutName('');
+    setSelectedMuscles([]); setLogExercises([]); setOpenMuscle(null);
+  };
+
+  const handleClose = () => { reset(); onClose(); };
+
+  const toggleMuscle = (m: string) =>
+    setSelectedMuscles(prev => prev.includes(m) ? prev.filter(x => x !== m) : [...prev, m]);
+
+  const addExercise = (exerciseId: number, exerciseName: string, muscle: string) => {
+    if (logExercises.some(e => e.exerciseId === exerciseId)) { toast.error('Already added'); return; }
+    setLogExercises(prev => [...prev, { exerciseId, exerciseName, muscle, sets: [{ setNumber: 1, weight: 0, reps: 8 }] }]);
+    setOpenMuscle(null);
+  };
+
+  const removeExercise = (exerciseId: number) =>
+    setLogExercises(prev => prev.filter(e => e.exerciseId !== exerciseId));
+
+  const addSet = (exerciseId: number) =>
+    setLogExercises(prev => prev.map(e => {
+      if (e.exerciseId !== exerciseId) return e;
+      const last = e.sets[e.sets.length - 1];
+      return { ...e, sets: [...e.sets, { setNumber: e.sets.length + 1, weight: last?.weight ?? 0, reps: last?.reps ?? 8 }] };
+    }));
+
+  const removeSet = (exerciseId: number, setNumber: number) =>
+    setLogExercises(prev => prev.map(e => {
+      if (e.exerciseId !== exerciseId) return e;
+      const sets = e.sets.filter(s => s.setNumber !== setNumber).map((s, i) => ({ ...s, setNumber: i + 1 }));
+      return { ...e, sets };
+    }));
+
+  const updateSet = (exerciseId: number, setNumber: number, field: 'weight' | 'reps', value: number) =>
+    setLogExercises(prev => prev.map(e => {
+      if (e.exerciseId !== exerciseId) return e;
+      return { ...e, sets: e.sets.map(s => s.setNumber === setNumber ? { ...s, [field]: value } : s) };
+    }));
+
+  const save = async () => {
+    if (logExercises.length === 0) { toast.error('Add at least one exercise'); return; }
+    setIsSaving(true);
+    try {
+      const now = new Date().toISOString();
+      const workoutId = await db.workouts.add({
+        name: workoutName || 'Workout',
+        date,
+        startedAt: now,
+        completedAt: now,
+        status: 'completed',
+        type: workoutName,
+        muscles: selectedMuscles,
+        duration: 0,
+      });
+      await db.workoutSets.bulkAdd(
+        logExercises.flatMap(ex =>
+          ex.sets.map(s => ({
+            workoutId: workoutId as number,
+            exerciseId: ex.exerciseId,
+            setNumber: s.setNumber,
+            weight: s.weight,
+            reps: s.reps,
+            isCompleted: true,
+            createdAt: now,
+          }))
+        )
+      );
+      track('workout_logged', { exercise_count: logExercises.length, is_past_log: true });
+      const totalSets = logExercises.reduce((s, e) => s + e.sets.length, 0);
+      toast.success(`${workoutName || 'Workout'} logged! ${logExercises.length} exercises · ${totalSets} sets`);
+      handleClose();
+    } catch { toast.error('Failed to save workout'); }
+    finally { setIsSaving(false); }
+  };
+
+  return (
+    <BottomSheet open={open} onClose={handleClose} title="Log Workout" snapPoints>
+      <div className="flex flex-col gap-4 pb-6">
+
+        {/* ── Step 1: Setup ── */}
+        {step === 'setup' && (
+          <>
+            <Input label="Date" type="date" value={date} max={todayStr()} onChange={e => setDate(e.target.value)} />
+
+            <div>
+              <p className="text-xs font-semibold text-content-muted uppercase tracking-widest mb-2">Workout Type</p>
+              <div className="grid grid-cols-3 gap-2 mb-2">
+                {WORKOUT_TEMPLATES.map(t => (
+                  <button key={t} onClick={() => setWorkoutName(t)}
+                    className={`py-2 text-xs rounded-input transition-all ${workoutName === t ? 'accent-gradient text-white' : 'glass-1 text-content-secondary hover:glass-2'}`}>
+                    {t}
+                  </button>
+                ))}
+              </div>
+              <Input value={workoutName} onChange={e => setWorkoutName(e.target.value)} placeholder="Or type a custom name…" />
+            </div>
+
+            <div>
+              <p className="text-xs font-semibold text-content-muted uppercase tracking-widest mb-2">Muscles Targeted</p>
+              <div className="grid grid-cols-3 gap-2">
+                {ALL_MUSCLE_GROUPS.map(mg => (
+                  <button key={mg.value} onClick={() => toggleMuscle(mg.value)}
+                    className={`flex flex-col items-center gap-1 py-3 rounded-card text-xs font-medium transition-all active:scale-95 ${
+                      selectedMuscles.includes(mg.value)
+                        ? 'accent-gradient text-white'
+                        : 'glass-1 text-content-secondary hover:glass-2'
+                    }`}>
+                    <span className="text-lg">{mg.emoji}</span>
+                    <span>{mg.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <Button variant="primary" onClick={() => setStep('exercises')}
+              disabled={!workoutName.trim() || selectedMuscles.length === 0} fullWidth>
+              Next: Add Exercises →
+            </Button>
+          </>
+        )}
+
+        {/* ── Step 2: Exercises ── */}
+        {step === 'exercises' && (
+          <>
+            {/* Summary header */}
+            <div className="glass-1 rounded-card px-3 py-2 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-content-primary">{workoutName}</span>
+              <span className="text-xs text-content-muted">·</span>
+              <span className="text-xs text-content-muted">{formatDate(date)}</span>
+              {selectedMuscles.map(m => (
+                <span key={m} className="text-[10px] px-2 py-0.5 glass-2 rounded-full text-content-secondary">{m}</span>
+              ))}
+            </div>
+
+            {/* Added exercises */}
+            {logExercises.map(ex => (
+              <GlassCard key={ex.exerciseId} padding="sm">
+                <div className="flex items-center justify-between mb-2">
+                  <div>
+                    <p className="text-sm font-semibold text-content-primary">{ex.exerciseName}</p>
+                    <p className="text-[10px] text-content-muted capitalize">{ex.muscle}</p>
+                  </div>
+                  <button onClick={() => removeExercise(ex.exerciseId)} className="text-content-muted hover:text-danger p-1 transition-colors">
+                    <X size={14} />
+                  </button>
+                </div>
+
+                {/* Column labels */}
+                <div className="flex items-center gap-2 px-1 mb-1">
+                  <span className="text-[10px] text-content-muted w-6 text-center">Set</span>
+                  <span className="text-[10px] text-content-muted w-16 text-center">Weight</span>
+                  <span className="text-[10px] text-content-muted w-4" />
+                  <span className="text-[10px] text-content-muted w-14 text-center">Reps</span>
+                </div>
+
+                {ex.sets.map(s => (
+                  <div key={s.setNumber} className="flex items-center gap-2 py-1.5 border-b border-white/[0.04] last:border-0">
+                    <span className="text-xs text-content-muted w-6 text-center shrink-0">{s.setNumber}</span>
+                    <input type="number" inputMode="decimal"
+                      value={s.weight || ''}
+                      onChange={e => updateSet(ex.exerciseId, s.setNumber, 'weight', parseFloat(e.target.value) || 0)}
+                      className="glass-input rounded-input text-center text-sm font-semibold w-16 h-9 px-1"
+                      placeholder="0" aria-label={`Set ${s.setNumber} weight kg`} />
+                    <span className="text-xs text-content-muted">kg ×</span>
+                    <input type="number" inputMode="numeric"
+                      value={s.reps || ''}
+                      onChange={e => updateSet(ex.exerciseId, s.setNumber, 'reps', parseInt(e.target.value) || 0)}
+                      className="glass-input rounded-input text-center text-sm font-semibold w-14 h-9 px-1"
+                      placeholder="0" aria-label={`Set ${s.setNumber} reps`} />
+                    <span className="text-xs text-content-muted flex-1">reps</span>
+                    {ex.sets.length > 1 && (
+                      <button onClick={() => removeSet(ex.exerciseId, s.setNumber)}
+                        className="text-content-muted hover:text-danger transition-colors p-1">
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                <button onClick={() => addSet(ex.exerciseId)}
+                  className="mt-2 w-full py-1.5 text-xs text-accent hover:bg-accent/5 glass-1 rounded-input transition-colors">
+                  + Add Set
+                </button>
+              </GlassCard>
+            ))}
+
+            {/* Exercise picker per muscle */}
+            {selectedMuscles.map(muscle => {
+              const exs = (muscleExercises ?? []).filter(e => e.primaryMuscle === muscle);
+              if (exs.length === 0) return null;
+              const isOpen = openMuscle === muscle;
+              return (
+                <div key={muscle}>
+                  <button onClick={() => setOpenMuscle(isOpen ? null : muscle)}
+                    className="w-full flex items-center justify-between px-3 py-2.5 glass-1 rounded-card text-sm font-medium text-content-secondary hover:glass-2 transition-all">
+                    <span>+ Add {muscle} exercise</span>
+                    {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  </button>
+                  {isOpen && (
+                    <div className="mt-1 flex flex-col gap-1 max-h-52 overflow-y-auto">
+                      {exs.map(ex => {
+                        const added = logExercises.some(e => e.exerciseId === ex.id!);
+                        return (
+                          <button key={ex.id} onClick={() => !added && addExercise(ex.id!, ex.name, muscle)}
+                            disabled={added}
+                            className={`flex items-center justify-between px-3 py-2.5 rounded-card text-left text-xs transition-all ${
+                              added ? 'glass-1 text-content-muted cursor-default opacity-60' : 'glass-1 hover:glass-2 text-content-primary active:scale-[0.98]'
+                            }`}>
+                            <div>
+                              <span className="font-medium">{ex.name}</span>
+                              <span className="ml-1.5 text-content-muted capitalize">{ex.equipment}</span>
+                            </div>
+                            {added
+                              ? <span className="text-accent text-[10px]">Added ✓</span>
+                              : <Plus size={12} className="text-accent shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {/* Session summary */}
+            {logExercises.length > 0 && (
+              <div className="glass-1 rounded-card px-3 py-2 flex gap-4 text-xs text-content-muted">
+                <span><span className="text-content-primary font-semibold">{logExercises.length}</span> exercises</span>
+                <span><span className="text-content-primary font-semibold">{logExercises.reduce((s, e) => s + e.sets.length, 0)}</span> sets</span>
+                <span><span className="text-content-primary font-semibold">
+                  {(logExercises.reduce((s, e) => s + e.sets.reduce((vs, set) => vs + set.weight * set.reps, 0), 0) / 1000).toFixed(1)}k
+                </span> kg vol</span>
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <Button variant="ghost" onClick={() => setStep('setup')}>← Back</Button>
+              <Button variant="primary" onClick={save} disabled={isSaving || logExercises.length === 0} fullWidth>
+                {isSaving ? 'Saving…' : 'Save Workout'}
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    </BottomSheet>
+  );
+}
+
+
 // ─── Workouts Tab ─────────────────────────────────────────────
 function WorkoutsTab() {
   const [isStarting,       setIsStarting]       = useState(false);
+  const [isLogOpen,        setIsLogOpen]         = useState(false);
   const [workoutName,      setWorkoutName]       = useState('');
   const [trackingOpen,     setTrackingOpen]      = useState(false);
   const [currentWorkoutId, setCurrentWorkoutId]  = useState<number | null>(null);
@@ -231,14 +519,22 @@ function WorkoutsTab() {
 
   return (
     <>
-      <div className="flex justify-end">
+      <div className="flex gap-2 justify-end">
+        <Button
+          variant="ghost"
+          size="sm"
+          leftIcon={<Edit2 size={14} />}
+          onClick={() => setIsLogOpen(true)}
+        >
+          Log Past
+        </Button>
         <Button
           variant="primary"
           size="sm"
           leftIcon={activeWorkout ? <Dumbbell size={14} /> : <Plus size={14} />}
           onClick={() => activeWorkout ? setTrackingOpen(true) : setIsStarting(true)}
         >
-          {activeWorkout ? 'Continue Workout' : 'Start Workout'}
+          {activeWorkout ? 'Continue Workout' : 'Start Live'}
         </Button>
       </div>
 
@@ -301,6 +597,9 @@ function WorkoutsTab() {
           <Button variant="primary" onClick={startWorkout}>Start Session</Button>
         </div>
       </BottomSheet>
+
+      {/* Log past workout sheet */}
+      <LogWorkoutSheet open={isLogOpen} onClose={() => setIsLogOpen(false)} />
 
       {/* Active workout tracking sheet */}
       {workoutIdForSheet && (

@@ -13,7 +13,7 @@ import { useSetting } from '../../hooks/useSetting';
 import { Input, Select } from '../../components/ui';
 import {
   Scale, Dumbbell, Utensils, BarChart3, Plus, TrendingDown, TrendingUp, Minus, X,
-  Edit2, ChevronDown, ChevronUp,
+  Edit2, ChevronDown, ChevronUp, ChevronRight,
 } from 'lucide-react';
 import {
   LineChart, Line, BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer
@@ -394,8 +394,8 @@ function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void
                       value={s.weight || ''}
                       onChange={e => updateSet(ex.exerciseId, s.setNumber, 'weight', parseFloat(e.target.value) || 0)}
                       className="glass-input rounded-input text-center text-sm font-semibold w-16 h-9 px-1"
-                      placeholder="0" aria-label={`Set ${s.setNumber} weight kg`} />
-                    <span className="text-xs text-content-muted">kg ×</span>
+                      placeholder="0" aria-label={`Set ${s.setNumber} weight lbs`} />
+                    <span className="text-xs text-content-muted">lbs ×</span>
                     <input type="number" inputMode="numeric"
                       value={s.reps || ''}
                       onChange={e => updateSet(ex.exerciseId, s.setNumber, 'reps', parseInt(e.target.value) || 0)}
@@ -463,7 +463,7 @@ function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void
                 <span><span className="text-content-primary font-semibold">{logExercises.reduce((s, e) => s + e.sets.length, 0)}</span> sets</span>
                 <span><span className="text-content-primary font-semibold">
                   {(logExercises.reduce((s, e) => s + e.sets.reduce((vs, set) => vs + set.weight * set.reps, 0), 0) / 1000).toFixed(1)}k
-                </span> kg vol</span>
+                </span> lbs vol</span>
               </div>
             )}
 
@@ -614,23 +614,122 @@ function WorkoutsTab() {
 }
 
 function WorkoutCard({ workout }: { workout: any }) {
+  const [detailOpen, setDetailOpen] = useState(false);
   const sets = useLiveQuery(() => db.workoutSets.where('workoutId').equals(workout.id!).toArray(), [workout.id], []);
   const volume = sets?.reduce((s, set) => s + (set.weight ?? 0) * (set.reps ?? 0), 0) ?? 0;
   const exerciseIds = [...new Set(sets?.map(s => s.exerciseId) ?? [])];
 
   return (
-    <GlassCard padding="sm">
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-sm font-semibold text-content-primary">{workout.name || 'Workout'}</p>
-          <p className="text-xs text-content-muted">{formatDate(workout.date)} · {workout.duration || 0}m · {exerciseIds.length} exercises</p>
+    <>
+      <GlassCard padding="sm" className="cursor-pointer active:scale-[0.98] transition-transform" onClick={() => setDetailOpen(true)}>
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm font-semibold text-content-primary">{workout.name || 'Workout'}</p>
+            <p className="text-xs text-content-muted">{formatDate(workout.date)} · {workout.duration || 0}m · {exerciseIds.length} exercises</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="text-right">
+              <p className="text-sm font-bold text-accent">{(volume / 1000).toFixed(1)}k</p>
+              <p className="text-[10px] text-content-muted">lbs vol</p>
+            </div>
+            <ChevronRight size={14} className="text-content-muted shrink-0" />
+          </div>
         </div>
-        <div className="text-right">
-          <p className="text-sm font-bold text-accent">{(volume / 1000).toFixed(1)}k</p>
-          <p className="text-[10px] text-content-muted">kg volume</p>
+      </GlassCard>
+      <WorkoutDetailSheet workout={workout} open={detailOpen} onClose={() => setDetailOpen(false)} />
+    </>
+  );
+}
+
+// ─── Workout detail sheet ─────────────────────────────────────
+function WorkoutDetailSheet({ workout, open, onClose }: { workout: any; open: boolean; onClose: () => void }) {
+  const data = useLiveQuery(async () => {
+    if (!workout?.id) return null;
+    const sets = await db.workoutSets.where('workoutId').equals(workout.id).toArray();
+    const exerciseIds = [...new Set(sets.map(s => s.exerciseId))];
+    const exercises = await Promise.all(exerciseIds.map(id => db.exercises.get(id)));
+    return {
+      exercises: exerciseIds.map((id, i) => ({
+        exercise: exercises[i],
+        sets: sets
+          .filter(s => s.exerciseId === id)
+          .sort((a, b) => a.setNumber - b.setNumber),
+      })).filter(g => !!g.exercise),
+      totalSets: sets.length,
+    };
+  }, [workout?.id], null);
+
+  const muscles: string[] = workout?.muscles ?? [];
+  const totalVolume = (data?.exercises ?? []).reduce(
+    (sum, { sets }) => sum + sets.reduce((s, set) => s + (set.weight ?? 0) * (set.reps ?? 0), 0), 0
+  );
+
+  return (
+    <BottomSheet open={open} onClose={onClose} title={workout?.name ?? 'Workout'} snapPoints>
+      <div className="flex flex-col gap-4 pb-6">
+
+        {/* Header meta */}
+        <div className="glass-1 rounded-card px-3 py-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-content-muted">
+          <span>📅 {formatDate(workout?.date)}</span>
+          {(workout?.duration ?? 0) > 0 && <span>⏱ {workout.duration}m</span>}
+          {data && <span>🏋️ {data.exercises.length} exercises · {data.totalSets} sets</span>}
+          {totalVolume > 0 && <span>⚡ {(totalVolume / 1000).toFixed(1)}k lbs vol</span>}
         </div>
+
+        {/* Muscle tags */}
+        {muscles.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {muscles.map((m: string) => (
+              <span key={m} className="text-[11px] px-2.5 py-1 glass-2 rounded-full text-content-secondary font-medium">{m}</span>
+            ))}
+          </div>
+        )}
+
+        {/* Exercise breakdown */}
+        {data === null ? (
+          <p className="text-sm text-content-muted text-center py-6">Loading…</p>
+        ) : data.exercises.length === 0 ? (
+          <p className="text-sm text-content-muted text-center py-6">No exercises recorded</p>
+        ) : (
+          data.exercises.map(({ exercise, sets }) => {
+            const exVol = sets.reduce((s, set) => s + (set.weight ?? 0) * (set.reps ?? 0), 0);
+            return (
+              <GlassCard key={exercise!.id} padding="sm">
+                <div className="flex items-start justify-between mb-2.5">
+                  <div>
+                    <p className="text-sm font-semibold text-content-primary">{exercise!.name}</p>
+                    <p className="text-[10px] text-content-muted capitalize">{exercise!.primaryMuscle} · {exercise!.equipment}</p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <p className="text-xs font-semibold text-accent">{sets.length} sets</p>
+                    {exVol > 0 && <p className="text-[10px] text-content-muted">{exVol.toLocaleString()} lbs</p>}
+                  </div>
+                </div>
+
+                {/* Column headers */}
+                <div className="flex items-center gap-2 px-1 mb-1">
+                  <span className="text-[10px] text-content-muted w-6 text-center">Set</span>
+                  <span className="text-[10px] text-content-muted w-14 text-center">Weight</span>
+                  <span className="text-[10px] text-content-muted w-4" />
+                  <span className="text-[10px] text-content-muted">Reps</span>
+                </div>
+
+                {sets.map(s => (
+                  <div key={s.id} className="flex items-center gap-2 py-1.5 border-b border-white/[0.04] last:border-0">
+                    <span className="text-xs text-content-muted w-6 text-center shrink-0">{s.setNumber}</span>
+                    <span className="text-sm font-bold text-content-primary w-14 text-center">{s.weight ?? 0}</span>
+                    <span className="text-xs text-content-muted">lbs ×</span>
+                    <span className="text-sm font-bold text-content-primary">{s.reps ?? 0}</span>
+                    <span className="text-xs text-content-muted flex-1">reps</span>
+                    {s.isPR && <span className="text-base">🏆</span>}
+                  </div>
+                ))}
+              </GlassCard>
+            );
+          })
+        )}
       </div>
-    </GlassCard>
+    </BottomSheet>
   );
 }
 
@@ -662,9 +761,9 @@ function SetRow({ set, onDelete }: { set: any; onDelete: () => void }) {
         onBlur={save}
         className="glass-input rounded-input text-center text-sm font-semibold w-16 h-9 px-1"
         placeholder="0"
-        aria-label={`Set ${set.setNumber} weight in kg`}
+        aria-label={`Set ${set.setNumber} weight in lbs`}
       />
-      <span className="text-xs text-content-muted">kg ×</span>
+      <span className="text-xs text-content-muted">lbs ×</span>
       <input
         type="number" inputMode="numeric"
         value={reps}
@@ -735,7 +834,7 @@ function PersonalRecordsCard() {
             </div>
             <div className="text-right">
               <p className="text-sm font-bold text-warning">
-                {set.weight ?? 0}kg × {set.reps ?? 0}
+                {set.weight ?? 0}lbs × {set.reps ?? 0}
               </p>
               <p className="text-[10px] text-content-muted">
                 {set.createdAt?.slice(0, 10) ?? '—'}

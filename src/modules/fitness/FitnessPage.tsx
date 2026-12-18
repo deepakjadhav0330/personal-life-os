@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useLocation } from 'react-router-dom';
 import { db } from '../../db/database';
+import type { Exercise } from '../../db/schema';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { GlassCard, Button, Tabs, EmptyState, BottomSheet, ProgressBar, Modal } from '../../components/ui';
 import { useAnalytics } from '../../analytics/AnalyticsContext';
@@ -227,7 +228,7 @@ function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void
   const muscleExercises = useLiveQuery(
     () => selectedMuscles.length > 0
       ? db.exercises.where('primaryMuscle').anyOf(selectedMuscles).toArray()
-      : Promise.resolve([]),
+      : Promise.resolve([] as Exercise[]),
     [selectedMuscles.join(',')],
     [],
   );
@@ -299,7 +300,7 @@ function LogWorkoutSheet({ open, onClose }: { open: boolean; onClose: () => void
           }))
         )
       );
-      track('workout_logged', { exercise_count: logExercises.length, is_past_log: true });
+      track('workout_logged', { exercise_count: logExercises.length, duration_minutes: 0 });
       const totalSets = logExercises.reduce((s, e) => s + e.sets.length, 0);
       toast.success(`${workoutName || 'Workout'} logged! ${logExercises.length} exercises · ${totalSets} sets`);
       handleClose();

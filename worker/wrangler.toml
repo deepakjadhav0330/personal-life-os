@@ -1,0 +1,12 @@
+# Ira Sync Bridge Worker — template only, no real secrets in this file.
+# Secrets are set separately:  wrangler secret put IRA_WRITE_KEY
+#                               wrangler secret put APP_READ_KEY
+name = "lifeos-ira-bridge"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Replace id with the namespace id printed by:
+#   wrangler kv namespace create INBOX
+[[kv_namespaces]]
+binding = "INBOX"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"

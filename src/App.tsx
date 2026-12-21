@@ -22,6 +22,7 @@ import { InstallGuidePage } from './modules/settings/InstallGuidePage';
 import { ShortcutsGuidePage } from './modules/settings/ShortcutsGuidePage';
 import { FeedbackPage } from './modules/settings/FeedbackPage';
 import { seedDatabase } from './db/seeds';
+import { startBridgeSync } from './modules/bridge/sync';
 import { db } from './db/database';
 import { AuthGate } from './auth/AuthGate';
 import { PendingApprovalPage } from './auth/PendingApprovalPage';
@@ -40,6 +41,9 @@ export function App() {
   useEffect(() => {
     seedDatabase().catch(console.error);
     checkRecurringTransactions();
+    // Ira Sync Bridge: pull queued entries on open / foreground.
+    // No-op unless enabled in Settings.
+    return startBridgeSync();
   }, []);
 
   return (

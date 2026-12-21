@@ -8,6 +8,7 @@ import { validateBackupStructure } from '../../db/database';
 import { toast } from '../../stores/useToastStore';
 import { ChevronRight, Download, Upload, Shield, Smartphone, Trash2, Database, Zap, AlertTriangle, Share2, MessageSquare } from 'lucide-react';
 import type { DashboardWidgetConfig } from '../../db/schema';
+import { BridgeSettingsSection } from '../bridge/BridgeSettingsSection';
 
 const defaultDashboardConfig: DashboardWidgetConfig[] = [
   { widgetId: 'greeting',       label: 'Greeting',       visible: true, order: 0 },
@@ -254,6 +255,9 @@ ${appUrl}`;
             <Button variant="ghost" size="sm" onClick={() => setDashboardConfig(defaultDashboardConfig)}>Reset to defaults</Button>
           </div>
         </SettingSection>
+
+        {/* Ira Sync Bridge */}
+        <BridgeSettingsSection />
 
         {/* Data & Backup */}
         <SettingSection title="Data & Backup">
